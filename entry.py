@@ -25,7 +25,7 @@ W_CHORD = 0.9
 BRIDGE_BUDGET_ADDS = 40
 TARGET_PROX = 0.82
 PROXY_FLOOR = 0.76
-MARG_EPS = 1.8e-4
+MARG_EPS = 1.2e-4
 STROKE_BLOCK_R = 1.15
 MAX_STROKES = 500
 DET_CHORD = 1.32
@@ -102,6 +102,11 @@ def main():
         out = {}
         for ti, t in tset.items():
             if dist[ti] == np.inf:
+                continue
+            if ti == si:
+                # same grid cell: a 2-point straight hop so the leg exists
+                out[ti] = simplify([(float(source[0]), float(source[1])),
+                                    (float(t[0]), float(t[1]))])
                 continue
             path = [ti]
             cur = ti
@@ -212,7 +217,14 @@ def main():
     t1_pairs = []
     for i, j in t1:
         key = (i, j) if i < j else (j, i)
+        _n0 = len(links)
         t1_pairs += add_path(P1[key])
+        if len(links) == _n0:
+            # degenerate leg (endpoints merged or 1-point route): force the edge
+            a, b = add_node(peaks[i]), add_node(peaks[j])
+            if a != b and [a, b] not in links and [b, a] not in links:
+                links.append([a, b])
+                t1_pairs.append((a, b))
     peak_nodes = [add_node(p) for p in peaks]
     sample_links(t1_pairs)
     t1_samples = np.vstack(seg_buf)
@@ -223,7 +235,13 @@ def main():
     t2_pairs = []
     for i, j in t2:
         key = (i, j) if i < j else (j, i)
+        _n0 = len(links)
         t2_pairs += add_path(P2[key])
+        if len(links) == _n0:
+            a, b = add_node(peaks[i]), add_node(peaks[j])
+            if a != b and [a, b] not in links and [b, a] not in links:
+                links.append([a, b])
+                t2_pairs.append((a, b))
     sample_links(t2_pairs)
 
     # ---- chords --------------------------------------------------------------
@@ -471,6 +489,18 @@ def main():
     # ---- final: drop anything disconnected from the peak skeleton -------------
     G = graph_now()
     main_comp = nx.node_connected_component(G, peak_nodes[0])
+    for pn in peak_nodes:
+        if pn not in main_comp:
+            # repair: direct edge from the stray peak to its nearest main node
+            tn_ = np.array(nodes)
+            dists_ = np.hypot(tn_[:, 0] - nodes[pn][0], tn_[:, 1] - nodes[pn][1])
+            cand_ = int(np.argmin(dists_))
+            if cand_ not in main_comp:
+                # nearest node is also outside: link to the first main node
+                cand_ = sorted(main_comp)[0]
+            links.append([pn, cand_])
+            G = graph_now()
+            main_comp = nx.node_connected_component(G, peak_nodes[0])
     keep = set(main_comp)
     nodes = [nodes[i] for i in sorted(keep)]
     remap = {old: new for new, old in enumerate(sorted(keep))}
